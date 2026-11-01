@@ -364,7 +364,7 @@ function renderCreateTransfer() {
     
     return `
         <div class="h-full overflow-y-auto">
-            <div class="max-w-4xl mx-auto p-4 pb-20">
+            <div class="max-w-4xl mx-auto p-4 pb-32">
                 <div class="bg-white rounded-lg shadow p-6">
                     <h2 class="text-2xl font-bold mb-6 flex items-center gap-2">
                         <i class="fas fa-truck"></i>
@@ -419,7 +419,7 @@ function renderCreateTransfer() {
                             <label class="block text-sm font-medium text-gray-700 mb-2">
                                 Number of Parcels *
                             </label>
-                            <input type="number" id="parcelCount" required min="1" max="99"
+                            <input type="number" id="parcelCount" required min="1" max="99" value="1"
                                 placeholder="Enter number of parcels to send"
                                 class="w-full px-4 py-2 border rounded focus:ring-2 focus:ring-blue-500"
                             />
@@ -478,7 +478,7 @@ function renderTransferList() {
     
     return `
         <div class="h-full overflow-y-auto">
-            <div class="max-w-6xl mx-auto p-4 pb-20">
+            <div class="max-w-6xl mx-auto p-4 pb-32">
                 <!-- Statistics Cards -->
                 <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
                 <div class="bg-white rounded-lg shadow p-4">
@@ -992,12 +992,23 @@ function printTransferLabel(transferId) {
 
 // Render loading page
 function renderLoadingPage() {
-    const pendingTransfers = InterTransferService.getTransfers()
+    const userOutlet = state.user?.outlet_code;
+    const userRole = state.user?.role || 'outlet';
+    const isOutletUser = !['admin', 'warehouse', 'warehouse_supervisor', 'warehouse_staff', 'driver'].includes(userRole);
+    
+    let pendingTransfers = InterTransferService.getTransfers()
         .filter(t => t.status === 'created' || t.status === 'loaded');
+    
+    // FIXED v4.3.5: Filter loading page by outlet (outlet users only see their transfers)
+    if (isOutletUser && userOutlet) {
+        pendingTransfers = pendingTransfers.filter(t => 
+            t.sender_outlet === userOutlet || t.receiver_outlet === userOutlet
+        );
+    }
 
     return `
         <div class="h-full overflow-y-auto">
-            <div class="max-w-4xl mx-auto p-4 pb-20">
+            <div class="max-w-4xl mx-auto p-4 pb-32">
                 <div class="bg-white rounded-lg shadow p-6">
                     <div class="flex justify-between items-center mb-6">
                         <h2 class="text-2xl font-bold">
@@ -1181,7 +1192,7 @@ function renderUnloadingPage() {
 
     return `
         <div class="h-full overflow-y-auto">
-            <div class="max-w-4xl mx-auto p-4 pb-20">
+            <div class="max-w-4xl mx-auto p-4 pb-32">
                 <div class="bg-white rounded-lg shadow p-6">
                     <div class="flex justify-between items-center mb-6">
                         <h2 class="text-2xl font-bold">
@@ -1475,7 +1486,7 @@ function renderCrossdockQueue() {
 
     return `
         <div class="h-full overflow-y-auto">
-            <div class="max-w-4xl mx-auto p-4 pb-20">
+            <div class="max-w-4xl mx-auto p-4 pb-32">
                 <div class="bg-white rounded-lg shadow p-6">
                     <div class="flex justify-between items-center mb-6">
                         <h2 class="text-2xl font-bold flex items-center gap-2">
