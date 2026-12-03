@@ -1257,11 +1257,14 @@ app.post('/api/warehouse/complete', authMiddleware, async (c) => {
     console.log('Parcel IDs:', totalParcels.map(p => p.pallet_id).join(', '))
     console.log('Sample parcel:', JSON.stringify(totalParcels[0], null, 2))
     
+    // FIX v1.2.0: 'scanned_loading_by_name' column does NOT exist in parcels table.
+    // Sending it made Supabase reject the whole PATCH (PGRST204), so loaded_at /
+    // loaded_by / loaded_by_name were NEVER saved. Warehouse staff is now derived
+    // from loaded_by (user id) -> users.full_name in the report endpoint.
     const updateData = {
       loaded_at: new Date().toISOString(),
       loaded_by: user.id,  // Warehouse staff who did loading
-      loaded_by_name: signature_name || user.full_name,  // Driver signature who confirmed
-      scanned_loading_by_name: user.full_name  // Track warehouse staff name separately
+      loaded_by_name: signature_name || user.full_name  // Driver signature who confirmed
     }
     console.log('Update data:', JSON.stringify(updateData, null, 2))
     
@@ -1392,7 +1395,7 @@ app.post('/api/warehouse/scan-container', authMiddleware, async (c) => {
   try {
     const user = c.get('user')
     const body = await c.req.json()
-    const { container_id, outlet_code, outlet_name, delivery_date } = body
+    const { container_id, outlet_code, outlet_name, delivery_date, force } = body
     
     console.log('🔥 === WAREHOUSE SCAN CONTAINER API CALLED ===')
     console.log('🔥 Full request body:', JSON.stringify(body, null, 2))
@@ -1420,6 +1423,62 @@ app.post('/api/warehouse/scan-container', authMiddleware, async (c) => {
     if (existing && existing.length > 0) {
       // Container exists - RESET its status to 'loaded' regardless of previous status
       const existingContainer = existing[0]
+      
+      // FORCE RULE: container is still recorded at / on the way to ANOTHER outlet.
+      // Ask the warehouse user to confirm a forced move back to warehouse first.
+      const isAtOtherOutlet = existingContainer.outlet_code !== outlet_code &&
+        ['at_outlet', 'loaded', 'delivered'].includes(existingContainer.status)
+      
+      if (isAtOtherOutlet && !force) {
+        return c.json({
+          success: false,
+          requires_force: true,
+          container_id,
+          current_outlet_code: existingContainer.outlet_code,
+          current_outlet_name: existingContainer.outlet_name,
+          current_status: existingContainer.status,
+          error: `Container ${container_id} is recorded at ${existingContainer.outlet_name || existingContainer.outlet_code} (${existingContainer.status})`
+        })
+      }
+      
+      if (isAtOtherOutlet && force) {
+        // Step 1: Reset location back to warehouse (status 'collected' = back at warehouse)
+        const now = new Date().toISOString()
+        await supabaseRequest(c, `container_inventory?id=eq.${existingContainer.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            status: 'collected',
+            collected_at: now,
+            collected_by: user.id,
+            collected_by_name: user.full_name,
+            collection_signature: `FORCE RETURN TO WAREHOUSE by ${user.full_name}`
+          })
+        })
+        // Audit trail for the forced move (non-blocking)
+        try {
+          await supabaseRequest(c, 'audit_logs', {
+            method: 'POST',
+            body: JSON.stringify({
+              user_id: user.id,
+              user_name: user.full_name,
+              action: 'CONTAINER_FORCE_RETURN',
+              entity_type: 'container',
+              details: {
+                container_id,
+                from_outlet_code: existingContainer.outlet_code,
+                from_outlet_name: existingContainer.outlet_name,
+                from_status: existingContainer.status,
+                new_outlet_code: outlet_code,
+                at: now
+              }
+            })
+          })
+        } catch (e) {
+          console.error('Audit log for force return failed:', e)
+        }
+        console.log(`♻️ Container ${container_id} FORCE returned to warehouse from ${existingContainer.outlet_code}`)
+      }
+      
       console.log(`🔄 Container ${container_id} already exists with status '${existingContainer.status}'`)
       console.log(`   Previous outlet: ${existingContainer.outlet_code}, New outlet: ${outlet_code}`)
       console.log(`   Resetting to 'loaded' status and updating outlet info...`)
@@ -1449,7 +1508,8 @@ app.post('/api/warehouse/scan-container', authMiddleware, async (c) => {
         success: true, 
         container_id,
         outlet_code,
-        action: 'updated',
+        action: isAtOtherOutlet ? 'force_moved' : 'updated',
+        previous_outlet_code: existingContainer.outlet_code,
         previous_status: existingContainer.status,
         new_status: 'loaded',
         saved_data: updateResult
@@ -1589,44 +1649,64 @@ app.delete('/api/warehouse/transfer/:transfer_id', authMiddleware, async (c) => 
     const transfers = await transferResponse.json()
     
     if (!transfers || transfers.length === 0) {
-      return c.json({ error: 'Transfer not found' }, 404)
+      // Idempotent delete: record is already gone (e.g. deleted by a previous click
+      // whose UI refresh failed). Treat as success so the UI can refresh cleanly.
+      return c.json({ success: true, already_deleted: true, message: 'Transfer already deleted' })
     }
     
     const transfer = transfers[0]
     const parcel_id = transfer.parcel_id
     
-    // Delete the transfer detail
-    await supabaseRequest(c, `transfer_details?id=eq.${transfer_id}`, {
+    // Delete the transfer detail (works for pending AND loaded transfers)
+    const delResponse = await supabaseRequest(c, `transfer_details?id=eq.${transfer_id}`, {
       method: 'DELETE'
     })
+    if (!delResponse.ok) {
+      const errText = await delResponse.text()
+      console.error('Delete transfer_details failed:', errText)
+      return c.json({ error: 'Failed to delete transfer', details: errText }, 500)
+    }
     
-    // Check if parcel still has other transfers
-    const remainingResponse = await supabaseRequest(c, `transfer_details?parcel_id=eq.${parcel_id}&select=count`)
-    const remainingText = await remainingResponse.text()
-    
-    // If no transfers remain for this parcel, delete the parcel
-    try {
-      const remainingData = JSON.parse(remainingText)
-      if (Array.isArray(remainingData) && remainingData.length === 0) {
-        await supabaseRequest(c, `parcels?id=eq.${parcel_id}`, {
-          method: 'DELETE'
-        })
-      } else {
-        // Update parcel counts
-        const allTransfersResponse = await supabaseRequest(c, `transfer_details?parcel_id=eq.${parcel_id}&select=*`)
-        const allTransfers = await allTransfersResponse.json()
-        
+    // Re-sync the parent pallet (parcel)
+    if (parcel_id) {
+      const allTransfersResponse = await supabaseRequest(c, `transfer_details?parcel_id=eq.${parcel_id}&select=id,is_scanned_loading,transfer_number`)
+      const allTransfers = await allTransfersResponse.json()
+      
+      if (Array.isArray(allTransfers) && allTransfers.length === 0) {
+        // Last transfer on this pallet -> remove the empty pallet
+        await supabaseRequest(c, `parcels?id=eq.${parcel_id}`, { method: 'DELETE' })
+      } else if (Array.isArray(allTransfers)) {
         await supabaseRequest(c, `parcels?id=eq.${parcel_id}`, {
           method: 'PATCH',
           body: JSON.stringify({
             total_count: allTransfers.length,
-            scanned_count: allTransfers.filter((t: any) => t.is_scanned_loading).length
+            scanned_count: allTransfers.filter((t: any) => t.is_scanned_loading).length,
+            transfer_numbers: allTransfers.map((t: any) => t.transfer_number)
           })
         })
       }
+    }
+    
+    // Audit trail (non-blocking)
+    try {
+      await supabaseRequest(c, 'audit_logs', {
+        method: 'POST',
+        body: JSON.stringify({
+          user_id: user.id,
+          user_name: user.full_name,
+          action: 'DELETE_TRANSFER',
+          entity_type: 'transfer',
+          entity_id: transfer_id,
+          details: {
+            transfer_number: transfer.transfer_number,
+            pallet_id: transfer.pallet_id,
+            outlet_code: transfer.outlet_code,
+            status: transfer.status
+          }
+        })
+      })
     } catch (e) {
-      // If parsing fails, just continue
-      console.log('Could not parse remaining count, continuing...')
+      console.error('Audit log for delete failed:', e)
     }
     
     return c.json({ success: true, message: 'Transfer deleted' })
@@ -2609,6 +2689,165 @@ app.post('/api/containers/find-outlet', authMiddleware, async (c) => {
   }
 })
 
+// ============ Proof of Delivery (POD) ============
+const POD_BUCKET = 'pod-photos'
+
+async function ensurePodBucket(c: any) {
+  const check = await fetch(`${c.env.SUPABASE_URL}/storage/v1/bucket/${POD_BUCKET}`, {
+    headers: { 'apikey': c.env.SUPABASE_SERVICE_KEY, 'Authorization': `Bearer ${c.env.SUPABASE_SERVICE_KEY}` }
+  })
+  if (check.ok) return
+  await fetch(`${c.env.SUPABASE_URL}/storage/v1/bucket`, {
+    method: 'POST',
+    headers: {
+      'apikey': c.env.SUPABASE_SERVICE_KEY,
+      'Authorization': `Bearer ${c.env.SUPABASE_SERVICE_KEY}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({ id: POD_BUCKET, name: POD_BUCKET, public: false, file_size_limit: 5 * 1024 * 1024 })
+  })
+}
+
+// Upload POD photo (driver camera) BEFORE completing delivery
+app.post('/api/pod/upload', authMiddleware, async (c) => {
+  try {
+    const user = c.get('user')
+    const { image_base64, outlet_code_short, outlet_name, pallet_ids, receiver_name, delivery_date, reference_type } = await c.req.json()
+    
+    if (!image_base64 || !outlet_code_short) {
+      return c.json({ error: 'Missing photo or outlet' }, 400)
+    }
+    
+    const match = String(image_base64).match(/^data:(image\/[a-zA-Z+]+);base64,(.+)$/)
+    const contentType = match ? match[1] : 'image/jpeg'
+    const b64 = match ? match[2] : String(image_base64)
+    const binary = Uint8Array.from(atob(b64), ch => ch.charCodeAt(0))
+    
+    if (binary.length > 5 * 1024 * 1024) {
+      return c.json({ error: 'Photo too large (max 5MB)' }, 400)
+    }
+    
+    await ensurePodBucket(c)
+    
+    const now = new Date()
+    const datePart = (delivery_date || now.toISOString().split('T')[0])
+    const path = `${datePart}/${outlet_code_short}_${now.getTime()}.jpg`
+    
+    const uploadRes = await fetch(`${c.env.SUPABASE_URL}/storage/v1/object/${POD_BUCKET}/${path}`, {
+      method: 'POST',
+      headers: {
+        'apikey': c.env.SUPABASE_SERVICE_KEY,
+        'Authorization': `Bearer ${c.env.SUPABASE_SERVICE_KEY}`,
+        'Content-Type': contentType,
+        'x-upsert': 'true'
+      },
+      body: binary
+    })
+    
+    if (!uploadRes.ok) {
+      const errText = await uploadRes.text()
+      console.error('POD upload failed:', errText)
+      return c.json({ error: 'Failed to upload POD photo', details: errText }, 500)
+    }
+    
+    // Link POD to pallets / TN via audit log (no schema change required)
+    await supabaseRequest(c, 'audit_logs', {
+      method: 'POST',
+      body: JSON.stringify({
+        user_id: user.id,
+        user_name: user.full_name,
+        action: 'POD_UPLOAD',
+        entity_type: reference_type || 'delivery',
+        details: {
+          path,
+          outlet_code_short,
+          outlet_name: outlet_name || null,
+          pallet_ids: Array.isArray(pallet_ids) ? pallet_ids : [],
+          receiver_name: receiver_name || null,
+          delivery_date: datePart,
+          uploaded_at: now.toISOString()
+        }
+      })
+    })
+    
+    return c.json({ success: true, path })
+  } catch (error) {
+    console.error('POD upload error:', error)
+    return c.json({ error: 'Failed to upload POD photo', message: error instanceof Error ? error.message : String(error) }, 500)
+  }
+})
+
+// Get signed URL for a POD photo
+app.get('/api/pod/url', authMiddleware, async (c) => {
+  try {
+    const path = c.req.query('path')
+    if (!path) return c.json({ error: 'Missing path' }, 400)
+    const signRes = await fetch(`${c.env.SUPABASE_URL}/storage/v1/object/sign/${POD_BUCKET}/${path}`, {
+      method: 'POST',
+      headers: {
+        'apikey': c.env.SUPABASE_SERVICE_KEY,
+        'Authorization': `Bearer ${c.env.SUPABASE_SERVICE_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ expiresIn: 60 * 60 * 24 * 7 })
+    })
+    const data = await signRes.json()
+    if (!data.signedURL) return c.json({ error: 'POD not found' }, 404)
+    return c.json({ url: `${c.env.SUPABASE_URL}/storage/v1${data.signedURL}` })
+  } catch (error) {
+    return c.json({ error: 'Failed to get POD url' }, 500)
+  }
+})
+
+// Map pallet_id -> POD path (latest), with optional signed URLs (7 days) for reports
+async function getPodMap(c: any, withUrls = true): Promise<Record<string, { path: string, url?: string, uploaded_by?: string, uploaded_at?: string }>> {
+  const map: Record<string, any> = {}
+  const res = await supabaseRequest(c, `audit_logs?action=eq.POD_UPLOAD&select=user_name,details,created_at&order=created_at.asc`)
+  const logs = await res.json()
+  if (!Array.isArray(logs)) return map
+  for (const log of logs) {
+    const d = log.details || {}
+    for (const pid of (d.pallet_ids || [])) {
+      map[pid] = { path: d.path, uploaded_by: log.user_name, uploaded_at: log.created_at }
+    }
+  }
+  if (withUrls) {
+    const paths = [...new Set(Object.values(map).map((m: any) => m.path))]
+    if (paths.length > 0) {
+      try {
+        const signRes = await fetch(`${c.env.SUPABASE_URL}/storage/v1/object/sign/${POD_BUCKET}`, {
+          method: 'POST',
+          headers: {
+            'apikey': c.env.SUPABASE_SERVICE_KEY,
+            'Authorization': `Bearer ${c.env.SUPABASE_SERVICE_KEY}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ expiresIn: 60 * 60 * 24 * 7, paths })
+        })
+        const signed = await signRes.json()
+        const urlByPath: Record<string, string> = {}
+        if (Array.isArray(signed)) {
+          signed.forEach((s: any) => { if (s.signedURL) urlByPath[s.path] = `${c.env.SUPABASE_URL}/storage/v1${s.signedURL}` })
+        }
+        Object.values(map).forEach((m: any) => { m.url = urlByPath[m.path] })
+      } catch (e) {
+        console.error('POD sign batch failed:', e)
+      }
+    }
+  }
+  return map
+}
+
+// POD map lookup for frontend (e.g. inter-transfer TN report)
+app.get('/api/pod/map', authMiddleware, async (c) => {
+  try {
+    const podMap = await getPodMap(c, true)
+    return c.json({ pods: podMap })
+  } catch (error) {
+    return c.json({ error: 'Failed to fetch POD map' }, 500)
+  }
+})
+
 // ============ Reports Routes ============
 
 // Get delivery reports
@@ -2637,7 +2876,78 @@ app.get('/api/reports/deliveries', authMiddleware, async (c) => {
     console.log('Query:', query)
     
     const response = await supabaseRequest(c, query)
-    const deliveries = await response.json()
+    const rawDeliveries = await response.json()
+    
+    if (!Array.isArray(rawDeliveries)) {
+      console.error('Delivery report query failed:', rawDeliveries)
+      return c.json({ error: 'Failed to fetch reports', details: rawDeliveries }, 500)
+    }
+    
+    // ===== HISTORY ENRICHMENT (v1.2.0) =====
+    // Keep the full audit chain on every record (loading + delivery), even after completion.
+    // 1) users map (id -> full_name) for warehouse/driver names
+    const usersResponse = await supabaseRequest(c, 'users?select=id,full_name')
+    const usersList = await usersResponse.json()
+    const userName: Record<string, string> = {}
+    if (Array.isArray(usersList)) {
+      usersList.forEach((u: any) => { userName[u.id] = u.full_name })
+    }
+    
+    // 2) transfer_details scan history per pallet (fallback for older records where
+    //    loaded_at was never saved due to the old column bug)
+    const scanHistory: Record<string, any> = {}
+    const parcelIds = rawDeliveries.map((d: any) => d.id).filter(Boolean)
+    const CHUNK = 150
+    for (let i = 0; i < parcelIds.length; i += CHUNK) {
+      const ids = parcelIds.slice(i, i + CHUNK).join(',')
+      const tdResponse = await supabaseRequest(c,
+        `transfer_details?parcel_id=in.(${ids})&select=parcel_id,scanned_loading_at,scanned_loading_by,scanned_unloading_at,scanned_unloading_by`)
+      const tds = await tdResponse.json()
+      if (!Array.isArray(tds)) continue
+      for (const td of tds) {
+        const h = scanHistory[td.parcel_id] || (scanHistory[td.parcel_id] = {})
+        if (td.scanned_loading_at && (!h.scanned_loading_at || td.scanned_loading_at > h.scanned_loading_at)) {
+          h.scanned_loading_at = td.scanned_loading_at
+          h.scanned_loading_by = td.scanned_loading_by
+        }
+        if (td.scanned_unloading_at && (!h.scanned_unloading_at || td.scanned_unloading_at > h.scanned_unloading_at)) {
+          h.scanned_unloading_at = td.scanned_unloading_at
+          h.scanned_unloading_by = td.scanned_unloading_by
+        }
+      }
+    }
+    
+    let podMap: Record<string, any> = {}
+    try {
+      podMap = await getPodMap(c, true)
+    } catch (e) {
+      console.error('POD map failed (report continues without POD):', e)
+    }
+    
+    const deliveries = rawDeliveries.map((d: any) => {
+      const h = scanHistory[d.id] || {}
+      const pod = podMap[d.pallet_id]
+      const warehouseUserId = d.loaded_by || h.scanned_loading_by
+      const unloadUserId = d.delivered_by || h.scanned_unloading_by
+      return {
+        ...d,
+        // Loading history (preserved after delivery)
+        scanned_loading_at: h.scanned_loading_at || null,
+        loaded_at: d.loaded_at || h.scanned_loading_at || null,
+        scanned_loading_by_name: (warehouseUserId && userName[warehouseUserId]) || null,
+        // Driver signature captured at "Complete Loading" (only available going forward
+        // for records completed before this fix)
+        loaded_by_name: d.loaded_by_name || null,
+        // Unloading history
+        scanned_unloading_at: h.scanned_unloading_at || null,
+        scanned_unloading_by_name: d.delivered_by_name || (unloadUserId && userName[unloadUserId]) || null,
+        // Proof of Delivery
+        pod_path: pod?.path || null,
+        pod_url: pod?.url || null,
+        pod_uploaded_by: pod?.uploaded_by || null,
+        pod_uploaded_at: pod?.uploaded_at || null
+      }
+    })
     
     console.log(`Found ${deliveries.length} delivery records`)
     if (deliveries.length > 0) {

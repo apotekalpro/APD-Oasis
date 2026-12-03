@@ -1263,26 +1263,15 @@ function renderDashboard() {
         state.dashboardDate = new Date().toISOString().split('T')[0] // Today
     }
     
-    // Calculate 5 days: 2 days before, today, 2 days after
+    // Calculate 15 days: H-7 .. today .. H+7 (v1.2.0)
     const today = new Date()
-    
-    const twoDaysBeforeYesterday = new Date(today)
-    twoDaysBeforeYesterday.setDate(twoDaysBeforeYesterday.getDate() - 2)
-    
-    const yesterday = new Date(today)
-    yesterday.setDate(yesterday.getDate() - 1)
-    
-    const tomorrow = new Date(today)
-    tomorrow.setDate(tomorrow.getDate() + 1)
-    
-    const twoDaysAfterTomorrow = new Date(today)
-    twoDaysAfterTomorrow.setDate(twoDaysAfterTomorrow.getDate() + 2)
-    
-    const twoDaysBeforeYesterdayStr = twoDaysBeforeYesterday.toISOString().split('T')[0]
-    const yesterdayStr = yesterday.toISOString().split('T')[0]
     const todayStr = today.toISOString().split('T')[0]
-    const tomorrowStr = tomorrow.toISOString().split('T')[0]
-    const twoDaysAfterTomorrowStr = twoDaysAfterTomorrow.toISOString().split('T')[0]
+    const dashboardDays = []
+    for (let offset = -7; offset <= 7; offset++) {
+        const d = new Date(today)
+        d.setDate(d.getDate() + offset)
+        dashboardDays.push({ offset, dateStr: d.toISOString().split('T')[0] })
+    }
     
     const selectedDate = state.dashboardDate
     
@@ -1299,30 +1288,19 @@ function renderDashboard() {
                     <i class="fas fa-tachometer-alt text-blue-600 mr-2"></i>Live Dashboard
                 </h2>
                 
-                <!-- Date Selection Tabs (5 Days) -->
+                <!-- Date Selection Tabs (H-7 .. H+7) -->
                 <div class="bg-white rounded-lg shadow-lg mb-4 p-3">
-                    <div class="flex items-center justify-between flex-wrap gap-2">
-                        <div class="flex gap-1.5 flex-wrap">
-                            <button onclick="setDashboardDate('${twoDaysBeforeYesterdayStr}')" 
-                                class="px-2 py-1 text-[10px] rounded-lg font-semibold transition ${selectedDate === twoDaysBeforeYesterdayStr ? 'bg-blue-600 text-white' : 'bg-gray-200 hover:bg-gray-300 text-gray-700'}">
-                                <i class="fas fa-angle-double-left mr-1"></i>-2 Days<br/><span class="text-[8px]">(${formatDateLabel(twoDaysBeforeYesterdayStr)})</span>
-                            </button>
-                            <button onclick="setDashboardDate('${yesterdayStr}')" 
-                                class="px-2 py-1 text-xs rounded-lg font-semibold transition ${selectedDate === yesterdayStr ? 'bg-blue-600 text-white' : 'bg-gray-200 hover:bg-gray-300 text-gray-700'}">
-                                <i class="fas fa-chevron-left mr-1"></i>Yesterday<br/><span class="text-[9px]">(${formatDateLabel(yesterdayStr)})</span>
-                            </button>
-                            <button onclick="setDashboardDate('${todayStr}')" 
-                                class="px-2 py-1 text-xs rounded-lg font-semibold transition ${selectedDate === todayStr ? 'bg-blue-600 text-white' : 'bg-gray-200 hover:bg-gray-300 text-gray-700'}">
-                                <i class="fas fa-calendar-day mr-1"></i>Today<br/><span class="text-[9px]">(${formatDateLabel(todayStr)})</span>
-                            </button>
-                            <button onclick="setDashboardDate('${tomorrowStr}')" 
-                                class="px-2 py-1 text-xs rounded-lg font-semibold transition ${selectedDate === tomorrowStr ? 'bg-blue-600 text-white' : 'bg-gray-200 hover:bg-gray-300 text-gray-700'}">
-                                Tomorrow<br/><span class="text-[9px]">(${formatDateLabel(tomorrowStr)})</span><i class="fas fa-chevron-right ml-1"></i>
-                            </button>
-                            <button onclick="setDashboardDate('${twoDaysAfterTomorrowStr}')" 
-                                class="px-2 py-1 text-[10px] rounded-lg font-semibold transition ${selectedDate === twoDaysAfterTomorrowStr ? 'bg-blue-600 text-white' : 'bg-gray-200 hover:bg-gray-300 text-gray-700'}">
-                                +2 Days<br/><span class="text-[8px]">(${formatDateLabel(twoDaysAfterTomorrowStr)})</span><i class="fas fa-angle-double-right ml-1"></i>
-                            </button>
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex gap-1.5 overflow-x-auto pb-1 flex-1" id="dashDateTabs">
+                            ${dashboardDays.map(({ offset, dateStr }) => {
+                                const label = offset === 0 ? 'Today' : offset === -1 ? 'Yesterday' : offset === 1 ? 'Tomorrow' : (offset > 0 ? `H+${offset}` : `H${offset}`)
+                                const active = selectedDate === dateStr
+                                return `
+                                <button onclick="setDashboardDate('${dateStr}')" ${active ? 'data-active="1"' : ''}
+                                    class="flex-shrink-0 px-2 py-1 text-xs rounded-lg font-semibold transition whitespace-nowrap ${active ? 'bg-blue-600 text-white' : (offset === 0 ? 'bg-blue-100 hover:bg-blue-200 text-blue-800' : 'bg-gray-200 hover:bg-gray-300 text-gray-700')}">
+                                    ${offset === 0 ? '<i class="fas fa-calendar-day mr-1"></i>' : ''}${label}<br/><span class="text-[9px]">(${formatDateLabel(dateStr)})</span>
+                                </button>`
+                            }).join('')}
                         </div>
                         <button onclick="loadDashboardData()" 
                             class="bg-green-500 hover:bg-green-600 text-white px-3 py-1.5 text-xs md:text-sm rounded-lg">
@@ -1555,6 +1533,9 @@ function setDashboardDate(date) {
 }
 
 async function loadDashboardData() {
+    // Keep selected date tab visible in the H-7..H+7 strip
+    const activeTab = document.querySelector('#dashDateTabs [data-active="1"]')
+    if (activeTab && activeTab.scrollIntoView) activeTab.scrollIntoView({ block: 'nearest', inline: 'center' })
     try {
         // Get selected date (default to today)
         const selectedDate = state.dashboardDate || new Date().toISOString().split('T')[0]
@@ -2746,12 +2727,34 @@ async function handleACodeScan(outletCode, expectedCount, outletName = '') {
             delivery_date: deliveryDate
         })
         
-        const response = await axios.post('/api/warehouse/scan-container', {
+        let response = await axios.post('/api/warehouse/scan-container', {
             container_id: aCode,
             outlet_code: outletCode,
             outlet_name: outletName,
             delivery_date: deliveryDate
         })
+        
+        // FORCE RULE (v1.2.0): container still recorded at another outlet
+        if (response.data && response.data.requires_force) {
+            playBeep(false)
+            const d = response.data
+            const ok = await confirmForceMoveContainer(d)
+            if (!ok) {
+                state.aCodeScans[outletCode] = state.aCodeScans[outletCode].filter(c => c !== aCode)
+                showToast(`Container ${aCode} not moved`, 'error')
+                input.value = ''
+                input.focus()
+                return
+            }
+            response = await axios.post('/api/warehouse/scan-container', {
+                container_id: aCode,
+                outlet_code: outletCode,
+                outlet_name: outletName,
+                delivery_date: deliveryDate,
+                force: true
+            })
+            showToast(`♻️ ${aCode} moved back to Warehouse from ${d.current_outlet_name || d.current_outlet_code}`, 'success')
+        }
         
         console.log('✅ A-code saved successfully:', response.data)
         
@@ -2843,6 +2846,46 @@ async function handleACodeScan(outletCode, expectedCount, outletName = '') {
         input.value = ''
         input.focus()
     }
+}
+
+// FORCE RULE (v1.2.0): ask user to forcefully move container back to Warehouse
+function confirmForceMoveContainer(data) {
+    return new Promise((resolve) => {
+        const statusLabel = {
+            at_outlet: 'At outlet',
+            loaded: 'Loaded / on the way to outlet',
+            delivered: 'Delivered to outlet'
+        }[data.current_status] || data.current_status
+        const modal = document.createElement('div')
+        modal.className = 'fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-[80] p-4'
+        modal.innerHTML = `
+            <div class="bg-white rounded-lg p-6 w-full max-w-md">
+                <h3 class="text-xl font-bold mb-3 text-orange-600">
+                    <i class="fas fa-exclamation-triangle mr-2"></i>Container at Another Outlet
+                </h3>
+                <p class="mb-3">Container <strong class="font-mono">${data.container_id}</strong> is still recorded in the system at:</p>
+                <div class="bg-orange-50 border border-orange-200 rounded-lg p-3 mb-4 text-sm">
+                    <p><i class="fas fa-store mr-2 text-orange-600"></i><strong>${data.current_outlet_code || '-'}</strong> - ${data.current_outlet_name || ''}</p>
+                    <p class="mt-1"><i class="fas fa-info-circle mr-2 text-orange-600"></i>Status: ${statusLabel}</p>
+                </div>
+                <p class="text-sm text-gray-700 mb-4">
+                    Do you want to <strong>forcefully move this container back to Warehouse</strong> in the system and continue?
+                    This action is recorded in the audit log.
+                </p>
+                <div class="flex space-x-3">
+                    <button type="button" data-act="yes" class="flex-1 bg-orange-500 hover:bg-orange-600 text-white px-4 py-2 rounded-lg font-semibold">
+                        <i class="fas fa-undo mr-2"></i>Yes, Move to Warehouse
+                    </button>
+                    <button type="button" data-act="no" class="flex-1 bg-gray-300 hover:bg-gray-400 px-4 py-2 rounded-lg font-semibold">
+                        Cancel
+                    </button>
+                </div>
+            </div>
+        `
+        document.body.appendChild(modal)
+        modal.querySelector('[data-act="yes"]').addEventListener('click', (e) => { e.preventDefault(); modal.remove(); resolve(true) })
+        modal.querySelector('[data-act="no"]').addEventListener('click', (e) => { e.preventDefault(); modal.remove(); resolve(false) })
+    })
 }
 
 // Complete A code scanning
@@ -3194,7 +3237,8 @@ async function deleteOutletTransfers(outletCode) {
 // Confirm delete single transfer
 function confirmDeleteTransfer(transferId, transferNumber, outletCode) {
     const modal = document.createElement('div')
-    modal.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50'
+    modal.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[60]'
+    modal.setAttribute('data-modal', 'confirm-delete-transfer')
     modal.innerHTML = `
         <div class="bg-white rounded-lg p-6 w-full max-w-md">
             <h3 class="text-xl font-bold mb-4 text-red-600">
@@ -3207,7 +3251,7 @@ function confirmDeleteTransfer(transferId, transferNumber, outletCode) {
                 Outlet: ${outletCode}
             </p>
             <div class="flex space-x-3">
-                <button onclick="deleteTransfer('${transferId}', '${outletCode}')" 
+                <button onclick="deleteTransfer('${transferId}', '${outletCode}', this)" 
                     class="flex-1 bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-lg font-semibold">
                     <i class="fas fa-trash mr-2"></i>Yes, Delete
                 </button>
@@ -3222,31 +3266,42 @@ function confirmDeleteTransfer(transferId, transferNumber, outletCode) {
     document.body.appendChild(modal)
 }
 
-// Delete single transfer
-async function deleteTransfer(transferId, outletCode) {
+// Delete single transfer (v1.2.0: works for loaded F-code pallets too)
+async function deleteTransfer(transferId, outletCode, btn) {
+    if (btn) {
+        if (btn.disabled) return // prevent double-click double-delete
+        btn.disabled = true
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Deleting...'
+    }
     try {
         await axios.delete(`/api/warehouse/transfer/${transferId}`)
-        
-        showToast('Transfer deleted successfully', 'success')
-        
-        // Close confirmation modal
-        document.querySelectorAll('.fixed').forEach(modal => {
-            if (modal.querySelector('h3').textContent.includes('Confirm Delete')) {
-                modal.remove()
-            }
-        })
-        
-        // Reload data
-        await loadWarehouseData()
-        
-        // Refresh outlet details if modal is open
-        const detailsModal = document.querySelector('.max-w-4xl')
-        if (detailsModal) {
-            document.querySelectorAll('.fixed').forEach(modal => modal.remove())
-            showOutletDetails(outletCode)
-        }
     } catch (error) {
         showToast(error.response?.data?.error || 'Failed to delete transfer', 'error')
+        if (btn) {
+            btn.disabled = false
+            btn.innerHTML = '<i class="fas fa-trash mr-2"></i>Yes, Delete'
+        }
+        return
+    }
+    
+    showToast('Transfer deleted successfully', 'success')
+    
+    // Close ALL modals (confirm + outlet details) safely
+    document.querySelectorAll('.fixed.inset-0').forEach(modal => modal.remove())
+    
+    // Refresh data; a refresh error must NOT be reported as a delete failure
+    try {
+        await loadWarehouseData()
+    } catch (e) {
+        console.error('Refresh after delete failed:', e)
+    }
+    try {
+        const res = await axios.get(`/api/warehouse/transfers?outlet_code=${outletCode}`)
+        if ((res.data.transfers || []).length > 0) {
+            showOutletDetails(outletCode)
+        }
+    } catch (e) {
+        console.error('Reopen outlet details failed:', e)
     }
 }
 
@@ -4083,7 +4138,9 @@ function showFinalConfirmationDialog(receiverName, boxesDelivered, containersDel
         yesBtn.addEventListener('click', function(e) {
             e.preventDefault()
             e.stopPropagation()
-            proceedWithOutletCompletion()
+            // v1.2.0: Driver must take POD photo before completing
+            confirmModal.remove()
+            showPodCaptureModal()
         })
     }
     
@@ -4110,7 +4167,13 @@ async function proceedWithOutletCompletion() {
         return
     }
     
-    const { receiverName, boxesDelivered, containersDelivered, palletIds } = state.pendingOutletCompletion
+    const { receiverName, boxesDelivered, containersDelivered, palletIds, podPath } = state.pendingOutletCompletion
+    
+    if (!podPath) {
+        showToast('POD photo is required before completing delivery', 'error')
+        showPodCaptureModal()
+        return
+    }
     
     console.log('🔥 === SENDING OUTLET RECEIPT TO BACKEND ===')
     console.log('🔥 Outlet code short:', state.selectedOutlet.code_short)
@@ -4125,7 +4188,8 @@ async function proceedWithOutletCompletion() {
             pallet_ids: palletIds,
             receiver_name: receiverName,
             boxes_delivered: boxesDelivered,
-            containers_delivered: containersDelivered
+            containers_delivered: containersDelivered,
+            pod_path: podPath
         }
         console.log('🔥 Full request payload:', JSON.stringify(requestPayload, null, 2))
         
@@ -4147,6 +4211,170 @@ async function proceedWithOutletCompletion() {
         showToast(error.response?.data?.error || 'Failed to confirm receipt', 'error')
         // Close confirmation modal on error
         document.querySelectorAll('.fixed[class*="z-[60]"]').forEach(modal => modal.remove())
+    }
+}
+
+
+// ============ Proof of Delivery (POD) - v1.2.0 ============
+// Flow: Outlet signature -> Final confirmation -> DRIVER TAKES POD PHOTO -> Complete
+function showPodCaptureModal() {
+    state.podImage = null
+    document.querySelectorAll('#podModal').forEach(m => m.remove())
+    
+    const pending = state.pendingOutletCompletion || {}
+    const modal = document.createElement('div')
+    modal.id = 'podModal'
+    modal.className = 'fixed inset-0 bg-black bg-opacity-60 flex items-center justify-center z-[70] p-4'
+    modal.innerHTML = `
+        <div class="bg-white rounded-lg p-5 w-full max-w-md max-h-[90vh] overflow-y-auto">
+            <h3 class="text-xl font-bold mb-1 text-blue-700">
+                <i class="fas fa-camera mr-2"></i>Proof of Delivery (POD)
+            </h3>
+            <p class="text-sm text-gray-600 mb-4">
+                Driver: take a photo of the delivered goods at the outlet. A photo is required before you can complete the delivery.
+            </p>
+            <div class="bg-gray-50 border rounded-lg p-3 mb-4 text-sm space-y-1">
+                <p><i class="fas fa-store mr-2 text-blue-600"></i><strong>Outlet:</strong> ${state.selectedOutlet?.code_short || ''} - ${state.selectedOutlet?.name || ''}</p>
+                <p><i class="fas fa-user mr-2 text-blue-600"></i><strong>Received by:</strong> ${pending.receiverName || '-'}</p>
+                <p><i class="fas fa-pallet mr-2 text-blue-600"></i><strong>Items:</strong> ${(pending.palletIds || []).length}</p>
+            </div>
+            
+            <div id="podPreviewBox" class="border-2 border-dashed border-gray-300 rounded-lg h-56 flex items-center justify-center mb-4 bg-gray-50 overflow-hidden">
+                <div class="text-center text-gray-400">
+                    <i class="fas fa-image text-5xl mb-2"></i>
+                    <p class="text-sm">No photo yet</p>
+                </div>
+            </div>
+            
+            <input type="file" id="podFileInput" accept="image/*" capture="environment" class="hidden"
+                onchange="handlePodFileSelected(this)">
+            
+            <button type="button" onclick="document.getElementById('podFileInput').click()"
+                class="w-full bg-blue-600 hover:bg-blue-700 text-white px-4 py-3 rounded-lg font-semibold mb-3">
+                <i class="fas fa-camera mr-2"></i><span id="podTakeLabel">Take POD Photo</span>
+            </button>
+            
+            <div class="flex space-x-3">
+                <button type="button" id="podCompleteBtn" disabled onclick="submitPodAndComplete()"
+                    class="flex-1 bg-green-500 hover:bg-green-600 text-white px-4 py-3 rounded-lg font-semibold opacity-50 cursor-not-allowed">
+                    <i class="fas fa-check-circle mr-2"></i>Complete Delivery
+                </button>
+                <button type="button" onclick="cancelPodCapture()"
+                    class="flex-1 bg-gray-300 hover:bg-gray-400 text-gray-800 px-4 py-3 rounded-lg font-semibold">
+                    <i class="fas fa-arrow-left mr-2"></i>Back
+                </button>
+            </div>
+        </div>
+    `
+    document.body.appendChild(modal)
+}
+
+// Compress photo in-browser (max 1280px, JPEG 0.7) to keep uploads small on mobile data
+function handlePodFileSelected(input) {
+    const file = input.files && input.files[0]
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+        showToast('Please take a photo (image file)', 'error')
+        return
+    }
+    const reader = new FileReader()
+    reader.onload = (e) => {
+        const img = new Image()
+        img.onload = () => {
+            const MAX = 1280
+            let { width, height } = img
+            if (width > MAX || height > MAX) {
+                const ratio = Math.min(MAX / width, MAX / height)
+                width = Math.round(width * ratio)
+                height = Math.round(height * ratio)
+            }
+            const canvas = document.createElement('canvas')
+            canvas.width = width
+            canvas.height = height
+            const ctx = canvas.getContext('2d')
+            ctx.drawImage(img, 0, 0, width, height)
+            // Timestamp watermark on POD
+            const stamp = `${state.selectedOutlet?.code_short || ''} | ${new Date().toLocaleString()}`
+            ctx.font = `${Math.max(16, Math.round(width / 40))}px sans-serif`
+            ctx.fillStyle = 'rgba(0,0,0,0.55)'
+            ctx.fillRect(0, height - Math.max(30, Math.round(width / 25)), width, Math.max(30, Math.round(width / 25)))
+            ctx.fillStyle = '#ffffff'
+            ctx.fillText(stamp, 10, height - Math.max(9, Math.round(width / 90)))
+            
+            state.podImage = canvas.toDataURL('image/jpeg', 0.7)
+            state.podUploadedPath = null
+            
+            const box = document.getElementById('podPreviewBox')
+            if (box) box.innerHTML = `<img src="${state.podImage}" class="w-full h-full object-contain" alt="POD">`
+            const label = document.getElementById('podTakeLabel')
+            if (label) label.textContent = 'Retake Photo'
+            const btn = document.getElementById('podCompleteBtn')
+            if (btn) {
+                btn.disabled = false
+                btn.classList.remove('opacity-50', 'cursor-not-allowed')
+            }
+        }
+        img.onerror = () => showToast('Could not read photo, please retake', 'error')
+        img.src = e.target.result
+    }
+    reader.readAsDataURL(file)
+}
+
+async function submitPodAndComplete() {
+    if (!state.podImage) {
+        showToast('POD photo is required before completing', 'error')
+        return
+    }
+    const btn = document.getElementById('podCompleteBtn')
+    if (btn) {
+        btn.disabled = true
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i>Uploading POD...'
+    }
+    try {
+        if (!state.podUploadedPath) {
+            const pending = state.pendingOutletCompletion || {}
+            const res = await axios.post('/api/pod/upload', {
+                image_base64: state.podImage,
+                outlet_code_short: state.selectedOutlet?.code_short,
+                outlet_name: state.selectedOutlet?.name,
+                pallet_ids: pending.palletIds || [],
+                receiver_name: pending.receiverName,
+                delivery_date: state.outletDeliveryDate || new Date().toISOString().split('T')[0],
+                reference_type: 'outlet_delivery'
+            })
+            state.podUploadedPath = res.data.path
+        }
+        if (state.pendingOutletCompletion) {
+            state.pendingOutletCompletion.podPath = state.podUploadedPath
+        }
+        await proceedWithOutletCompletion()
+        state.podImage = null
+        state.podUploadedPath = null
+    } catch (error) {
+        console.error('POD upload error:', error)
+        showToast(error.response?.data?.error || 'Failed to upload POD photo. Please try again.', 'error')
+        if (btn) {
+            btn.disabled = false
+            btn.innerHTML = '<i class="fas fa-check-circle mr-2"></i>Complete Delivery'
+        }
+    }
+}
+
+function cancelPodCapture() {
+    document.querySelectorAll('#podModal').forEach(m => m.remove())
+    state.podImage = null
+    state.podUploadedPath = null
+    // Return to the completion form
+    const completionModal = document.querySelector('.fixed.inset-0.z-50')
+    if (completionModal) completionModal.style.display = 'flex'
+}
+
+async function viewPodPhoto(path) {
+    try {
+        const res = await axios.get(`/api/pod/url?path=${encodeURIComponent(path)}`)
+        window.open(res.data.url, '_blank')
+    } catch (e) {
+        showToast('POD photo not found', 'error')
     }
 }
 
@@ -5014,6 +5242,7 @@ async function loadDeliveryReport() {
                             <th class="border px-4 py-2">Unloaded By (Driver)</th>
                             <th class="border px-4 py-2">Outlet Signature</th>
                             <th class="border px-4 py-2">Delivered At</th>
+                            <th class="border px-4 py-2">POD</th>
                             <th class="border px-4 py-2">Status</th>
                         </tr>
                     </thead>
@@ -5029,6 +5258,7 @@ async function loadDeliveryReport() {
                                 <td class="border px-4 py-2">${d.scanned_unloading_by_name || '-'}</td>
                                 <td class="border px-4 py-2">${d.received_by_name || '-'}</td>
                                 <td class="border px-4 py-2">${formatDate(d.delivered_at)}</td>
+                                <td class="border px-4 py-2 text-center">${d.pod_path ? `<button onclick="viewPodPhoto('${d.pod_path}')" class="text-blue-600 hover:underline text-sm"><i class="fas fa-camera mr-1"></i>View</button>` : '-'}</td>
                                 <td class="border px-4 py-2">
                                     <span class="px-2 py-1 bg-green-100 text-green-800 rounded text-sm">
                                         ${d.status}
@@ -5270,6 +5500,10 @@ async function exportReport() {
             'Unloaded By (Driver)': d.scanned_unloading_by_name || '-',
             'Outlet Signature': d.received_by_name || '-',
             'Delivered At': formatDate(d.delivered_at),
+            'Delivery Date': d.delivery_date || '-',
+            'POD Photo': d.pod_url || '-',
+            'POD Taken By': d.pod_uploaded_by || '-',
+            'POD Taken At': d.pod_uploaded_at ? formatDate(d.pod_uploaded_at) : '-',
             'Status': d.status
         }))
         const ws1 = XLSX.utils.json_to_sheet(deliveriesData)
