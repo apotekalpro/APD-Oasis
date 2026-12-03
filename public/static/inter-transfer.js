@@ -101,8 +101,13 @@ const InterTransferService = {
                     id: `item_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
                     // Container number IS the transfer number (no suffix)
                     container_number: transferNumber,
+                    unit: item.unit || 'Koli',
+                    size: item.size || 'M',
                     status: 'pending'
                 }],
+                unit: item.unit || 'Koli',
+                size: item.size || 'M',
+                package_summary: data.package_summary || '',
                 notes: data.notes || '',
                 tracking_log: [
                     {
@@ -110,7 +115,7 @@ const InterTransferService = {
                         action: 'created',
                         user: data.created_by,
                         outlet: data.created_by_outlet || data.sender_outlet,
-                        details: `Transfer created (parcel ${index + 1} of ${data.items.length})`
+                        details: `Transfer created (parcel ${index + 1} of ${data.items.length}: ${item.unit || 'Koli'} size ${item.size || 'M'})`
                     }
                 ]
             };
@@ -305,6 +310,27 @@ const InterTransferService = {
         return true;
     },
 
+    // Attach Proof of Delivery photo (v1.2.0)
+    attachPod(transferId, podPath, uploadedBy) {
+        if (!podPath) return null;
+        const transfers = this.getTransfers();
+        const index = transfers.findIndex(t => t.id === transferId);
+        if (index === -1) return null;
+        const now = new Date().toISOString();
+        transfers[index].pod_path = podPath;
+        transfers[index].pod_uploaded_by = uploadedBy || null;
+        transfers[index].pod_uploaded_at = now;
+        if (!transfers[index].tracking_log) transfers[index].tracking_log = [];
+        transfers[index].tracking_log.push({
+            timestamp: now,
+            action: 'pod_uploaded',
+            user: uploadedBy,
+            details: 'Proof of Delivery photo captured by driver'
+        });
+        localStorage.setItem(this.STORAGE_KEY, JSON.stringify(transfers));
+        return transfers[index];
+    },
+
     // Get statistics
     getStatistics() {
         const transfers = this.getTransfers();
@@ -414,17 +440,27 @@ function renderCreateTransfer() {
                             </select>
                         </div>
 
-                        <!-- Number of Parcels (Auto-generate containers) -->
+                        <!-- Parcels: Qty + Satuan + Size (multi-row) v1.2.0 -->
                         <div>
                             <label class="block text-sm font-medium text-gray-700 mb-2">
-                                Number of Parcels *
+                                Parcels to Send *
                             </label>
-                            <input type="number" id="parcelCount" required min="1" max="99" value="1"
-                                placeholder="Enter number of parcels to send"
-                                class="w-full px-4 py-2 border rounded focus:ring-2 focus:ring-blue-500"
-                            />
-                            <p class="text-sm text-gray-500 mt-1">
-                                Container IDs will be auto-generated (e.g., 2 parcels → TN...01, TN...02)
+                            <div class="grid grid-cols-12 gap-2 text-xs font-semibold text-gray-500 mb-1 px-1">
+                                <div class="col-span-3">Qty</div>
+                                <div class="col-span-5">Satuan</div>
+                                <div class="col-span-3">Size</div>
+                                <div class="col-span-1"></div>
+                            </div>
+                            <div id="parcelRows" class="space-y-2">
+                                ${renderParcelRow(0)}
+                            </div>
+                            <button type="button" onclick="addParcelRow()"
+                                class="mt-2 text-sm text-blue-600 hover:text-blue-800 font-semibold">
+                                <i class="fas fa-plus-circle mr-1"></i>Add another satuan
+                            </button>
+                            <p id="parcelTotal" class="text-sm text-gray-700 mt-2 font-semibold">Total: 1 parcel → 1 TN label</p>
+                            <p class="text-xs text-gray-500 mt-1">
+                                Each parcel gets its own unique TN code and label (e.g. 2 Koli + 1 Dokumen = 3 TN).
                             </p>
                         </div>
 
@@ -632,7 +668,7 @@ function renderTransferItems(transfers) {
                 </div>
                 
                 <div class="text-sm text-gray-600 mb-2">
-                    <i class="fas fa-boxes mr-2"></i>${t.items.length} containers
+                    <i class="fas fa-boxes mr-2"></i>${(t.items[0]?.unit || t.unit || "Koli")} · Size ${(t.items[0]?.size || t.size || "M")}
                 </div>
                 
                 <div class="text-xs text-gray-500">
@@ -713,6 +749,7 @@ function viewTransferDetails(transferId) {
                                 ${transfer.items.map(item => `
                                     <div class="flex justify-between items-center bg-gray-50 p-2 rounded">
                                         <span class="font-mono">${item.container_number}</span>
+                                        <span class="text-xs text-gray-600">${item.unit || 'Koli'} · Size ${item.size || 'M'}</span>
                                         <span class="text-xs px-2 py-1 bg-blue-100 text-blue-700 rounded">
                                             ${item.status}
                                         </span>
@@ -844,6 +881,14 @@ function printTransferLabel(transferId) {
                     <div class="value">${transfer.receiver_outlet}</div>
                     <div>${receiver?.outlet_name || ''}</div>
                 </div>
+            </div>
+
+            <div class="notes-section" style="text-align:center;">
+                <div class="notes-label">PACKAGE</div>
+                <div class="notes-content" style="font-size:20px;font-weight:bold;">
+                    1 ${item.unit || transfer.unit || 'Koli'} &nbsp;|&nbsp; SIZE ${item.size || transfer.size || 'M'}
+                </div>
+                ${transfer.package_summary ? `<div style="font-size:11px;color:#555;margin-top:4px;">Shipment: ${transfer.package_summary}</div>` : ''}
             </div>
 
             ${transfer.notes ? `
@@ -1041,7 +1086,7 @@ function renderLoadingPage() {
                                 pendingTransfers.map(t => `
                                     <div class="border rounded p-4">
                                         <div class="font-bold">${t.transfer_number}</div>
-                                        <div class="text-sm text-gray-600">${t.items.length} containers</div>
+                                        <div class="text-sm text-gray-600">${(t.items[0]?.unit || t.unit || "Koli")} · Size ${(t.items[0]?.size || t.size || "M")}</div>
                                         <button onclick="loadTransferById('${t.id}')"
                                             class="mt-2 bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded">
                                             Load Transfer
@@ -1230,7 +1275,7 @@ function renderUnloadingPage() {
                                             <div class="font-bold">${t.transfer_number}</div>
                                             <div class="text-sm text-gray-600">
                                                 To: ${receiver?.outlet_name || t.receiver_outlet}<br/>
-                                                ${t.items.length} containers
+                                                ${(t.items[0]?.unit || t.unit || "Koli")} · Size ${(t.items[0]?.size || t.size || "M")}
                                             </div>
                                             <button onclick="unloadTransferById('${t.id}')"
                                                 class="mt-2 bg-purple-500 hover:bg-purple-600 text-white px-4 py-2 rounded">
@@ -1530,7 +1575,7 @@ function renderCrossdockQueue() {
                                         </div>
                                         
                                         <div class="text-sm text-gray-700 mb-3">
-                                            <i class="fas fa-boxes mr-2"></i>${t.items.length} containers
+                                            <i class="fas fa-boxes mr-2"></i>${(t.items[0]?.unit || t.unit || "Koli")} · Size ${(t.items[0]?.size || t.size || "M")}
                                         </div>
                                         
                                         <div class="flex gap-2">
@@ -1822,6 +1867,64 @@ function confirmReloadDriver() {
     }
 }
 
+// ===== Parcel rows (Qty + Satuan + Size) v1.2.0 =====
+const PARCEL_UNITS = ['Koli', 'Dokumen', 'Container'];
+const PARCEL_SIZES = ['S', 'M', 'L'];
+let parcelRowSeq = 1;
+
+function renderParcelRow(idx) {
+    return `
+        <div class="grid grid-cols-12 gap-2 items-center parcel-row" data-row="${idx}">
+            <input type="number" min="1" max="99" value="1" required
+                class="col-span-3 px-2 py-2 border rounded focus:ring-2 focus:ring-blue-500 parcel-qty"
+                oninput="updateParcelTotal()" />
+            <select class="col-span-5 px-2 py-2 border rounded focus:ring-2 focus:ring-blue-500 parcel-unit">
+                ${PARCEL_UNITS.map(u => `<option value="${u}">${u}</option>`).join('')}
+            </select>
+            <select class="col-span-3 px-2 py-2 border rounded focus:ring-2 focus:ring-blue-500 parcel-size">
+                ${PARCEL_SIZES.map(sz => `<option value="${sz}" ${sz === 'M' ? 'selected' : ''}>${sz}</option>`).join('')}
+            </select>
+            <button type="button" onclick="removeParcelRow(this)" title="Remove row"
+                class="col-span-1 text-red-500 hover:text-red-700 ${idx === 0 ? 'invisible' : ''}">
+                <i class="fas fa-times-circle text-lg"></i>
+            </button>
+        </div>
+    `;
+}
+
+function addParcelRow() {
+    const container = document.getElementById('parcelRows');
+    if (!container) return;
+    container.insertAdjacentHTML('beforeend', renderParcelRow(parcelRowSeq++));
+    updateParcelTotal();
+}
+
+function removeParcelRow(btn) {
+    const row = btn.closest('.parcel-row');
+    if (row && document.querySelectorAll('#parcelRows .parcel-row').length > 1) {
+        row.remove();
+        updateParcelTotal();
+    }
+}
+
+function readParcelRows() {
+    return Array.from(document.querySelectorAll('#parcelRows .parcel-row')).map(row => ({
+        qty: parseInt(row.querySelector('.parcel-qty').value) || 0,
+        unit: row.querySelector('.parcel-unit').value,
+        size: row.querySelector('.parcel-size').value
+    }));
+}
+
+function summarizeParcelRows(rows) {
+    return rows.filter(r => r.qty > 0).map(r => `${r.qty} ${r.unit} (${r.size})`).join(', ');
+}
+
+function updateParcelTotal() {
+    const total = readParcelRows().reduce((sum, r) => sum + (r.qty > 0 ? r.qty : 0), 0);
+    const el = document.getElementById('parcelTotal');
+    if (el) el.textContent = `Total: ${total} parcel${total === 1 ? '' : 's'} → ${total} TN label${total === 1 ? '' : 's'}`;
+}
+
 // Handle create transfer form
 document.addEventListener('submit', function(e) {
     if (e.target.id === 'createTransferForm') {
@@ -1830,7 +1933,8 @@ document.addEventListener('submit', function(e) {
         const senderOutletInput = document.getElementById('senderOutlet');
         const senderOutlet = senderOutletInput.value.trim();
         const receiverOutlet = document.getElementById('receiverOutlet').value;
-        const parcelCount = parseInt(document.getElementById('parcelCount').value);
+        const parcelRows = readParcelRows();
+        const parcelCount = parcelRows.reduce((sum, r) => sum + (r.qty > 0 ? r.qty : 0), 0);
         const notes = document.getElementById('transferNotes').value;
         
         if (!senderOutlet) {
@@ -1848,6 +1952,11 @@ document.addEventListener('submit', function(e) {
             return;
         }
         
+        if (parcelRows.some(r => !r.qty || r.qty < 1)) {
+            alert('Each row must have a quantity of at least 1');
+            return;
+        }
+        
         if (!parcelCount || parcelCount < 1) {
             alert('Please enter number of parcels (minimum 1)');
             return;
@@ -1861,14 +1970,14 @@ document.addEventListener('submit', function(e) {
         // Get user outlet for audit trail
         const userOutlet = state.user?.outlet_code || senderOutlet;
         
-        // Create separate parcels for transfer - each gets unique TN code
+        // Create separate parcels for transfer - each gets unique TN code + its satuan/size
         const containers = [];
-        for (let i = 1; i <= parcelCount; i++) {
-            // Each parcel will generate its own unique TN via generateTransferNumber
-            containers.push({ 
-                container_number: '' // Will be set as TN code in createTransfer
-            });
-        }
+        parcelRows.forEach(r => {
+            for (let i = 0; i < r.qty; i++) {
+                containers.push({ container_number: '', unit: r.unit, size: r.size });
+            }
+        });
+        const packageSummary = summarizeParcelRows(parcelRows);
         
         // Create transfers - one per parcel with unique TN codes
         const transfers = InterTransferService.createTransfer({
@@ -1877,6 +1986,7 @@ document.addEventListener('submit', function(e) {
             created_by: state.user?.username || 'user',
             created_by_outlet: userOutlet,
             items: containers,
+            package_summary: packageSummary,
             notes: notes
         });
         
@@ -1889,7 +1999,7 @@ document.addEventListener('submit', function(e) {
             
             const tnList = transferArray.map(t => t.transfer_number).join(', ');
             
-            alert(`✅ Transfer created successfully!\n\nParcels: ${parcelCount}\nTransfer Numbers:\n${tnList}\n\nEach parcel has its own unique TN code.\n\nYou can now print the labels.`);
+            alert(`✅ Transfer created successfully!\n\nParcels: ${parcelCount} (${packageSummary})\nTransfer Numbers:\n${tnList}\n\nEach parcel has its own unique TN code.\n\nYou can now print the labels.`);
             
             // Ask if user wants to print labels for all transfers
             if (confirm('Do you want to print all transfer labels now?')) {
