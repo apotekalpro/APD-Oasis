@@ -2875,12 +2875,20 @@ app.get('/api/reports/deliveries', authMiddleware, async (c) => {
     console.log('\n=== DELIVERY REPORT DEBUG ===')
     console.log('Query:', query)
     
-    const response = await supabaseRequest(c, query)
-    const rawDeliveries = await response.json()
-    
-    if (!Array.isArray(rawDeliveries)) {
-      console.error('Delivery report query failed:', rawDeliveries)
-      return c.json({ error: 'Failed to fetch reports', details: rawDeliveries }, 500)
+    // Paginate: Supabase returns max 1000 rows per request
+    const rawDeliveries: any[] = []
+    const PAGE = 1000
+    for (let offset = 0; offset < 50000; offset += PAGE) {
+      const response = await supabaseRequest(c, query, {
+        headers: { 'Range-Unit': 'items', 'Range': `${offset}-${offset + PAGE - 1}` }
+      })
+      const page = await response.json()
+      if (!Array.isArray(page)) {
+        console.error('Delivery report query failed:', page)
+        return c.json({ error: 'Failed to fetch reports', details: page }, 500)
+      }
+      rawDeliveries.push(...page)
+      if (page.length < PAGE) break
     }
     
     // ===== HISTORY ENRICHMENT (v1.2.0) =====
