@@ -1,0 +1,52 @@
+name: Deploy to Cloudflare Pages (Production)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: cloudflare-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci || npm install
+
+      - name: Build
+        run: npm run build
+
+      - name: Check secrets are set
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CF_TOKEN" ]; then echo "::error::CLOUDFLARE_API_TOKEN secret is missing"; exit 1; fi
+          if [ -z "$CF_ACCOUNT" ]; then echo "::error::CLOUDFLARE_ACCOUNT_ID secret is missing"; exit 1; fi
+          echo "Secrets present"
+
+      - name: Deploy to Cloudflare Pages (apd-oasis)
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dist --project-name=apd-oasis --branch=main --commit-dirty=true
+
+      - name: Verify deployment
+        run: |
+          sleep 20
+          code=$(curl -s -o /dev/null -w '%{http_code}' https://apd-oasis.pages.dev/)
+          echo "apd-oasis.pages.dev -> HTTP $code"
+          [ "$code" = "200" ] || { echo "::error::Site not healthy after deploy"; exit 1; }
