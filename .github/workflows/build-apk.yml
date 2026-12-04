@@ -25,8 +25,12 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
       
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      # Runner image ships with Android SDK; setup-android@v3 fails on removed 'tools' pkg
+      - name: Configure Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" "platform-tools" > /dev/null
       
       - name: Install dependencies
         run: npm install
@@ -59,7 +63,7 @@ jobs:
       
       - name: Get version from package.json
         id: version
-        run: echo "version=$(node -p "require('./package.json').version")" >> $GITHUB_OUTPUT
+        run: echo "version=$(grep -oP 'versionName \"\K[^\"]+' android/app/build.gradle)" >> $GITHUB_OUTPUT
       
       - name: Rename APK
         run: |
