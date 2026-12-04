@@ -296,6 +296,7 @@ async function handleLogin(event) {
         console.log('Storage saved')
         
         showToast('Login successful!', 'success')
+        if (typeof window.syncTnFromServer === 'function') window.syncTnFromServer()
         
         // NO RELOAD, NO LOCATION.HREF - Pure DOM navigation
         setTimeout(() => {
@@ -398,6 +399,10 @@ function renderNavBar() {
                         <button onclick="navigateTo('inter-transfer-list')" 
                             class="flex-1 min-w-[120px] px-4 py-2 rounded ${state.currentPage.startsWith('inter-transfer') ? 'bg-blue-800' : 'bg-blue-500 hover:bg-blue-700'}">
                             <i class="fas fa-truck-moving mr-2"></i>Inter-Transfer
+                        </button>
+                        <button onclick="navigateTo('tn-dashboard')" 
+                            class="flex-1 min-w-[120px] px-4 py-2 rounded ${state.currentPage === 'tn-dashboard' ? 'bg-blue-800' : 'bg-blue-500 hover:bg-blue-700'}">
+                            <i class="fas fa-store mr-2"></i>Toko TN Dashboard
                         </button>
                     ` : ''}
                     
@@ -1399,80 +1404,13 @@ function renderDashboard() {
                 </div>
             </div>
             
-            <!-- Inter-Transfer Statistics Cards -->
-            <div class="bg-gradient-to-r from-blue-500 to-purple-600 rounded-lg shadow-lg p-4 mb-4">
-                <h3 class="text-white text-lg font-bold mb-3">
-                    <i class="fas fa-exchange-alt mr-2"></i>Inter-Branch Transfer Summary
-                </h3>
-                <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
-                    <div class="bg-white bg-opacity-90 rounded-lg p-3">
-                        <div class="flex flex-col">
-                            <p class="text-gray-600 text-xs mb-1">Total</p>
-                            <p id="dash-inter-total" class="text-xl font-bold text-gray-800">-</p>
-                        </div>
-                    </div>
-                    <div class="bg-white bg-opacity-90 rounded-lg p-3">
-                        <div class="flex flex-col">
-                            <p class="text-blue-600 text-xs mb-1">In Transit</p>
-                            <p id="dash-inter-transit" class="text-xl font-bold text-blue-600">-</p>
-                        </div>
-                    </div>
-                    <div class="bg-white bg-opacity-90 rounded-lg p-3">
-                        <div class="flex flex-col">
-                            <p class="text-orange-600 text-xs mb-1">Crossdock</p>
-                            <p id="dash-inter-crossdock" class="text-xl font-bold text-orange-600">-</p>
-                        </div>
-                    </div>
-                    <div class="bg-white bg-opacity-90 rounded-lg p-3">
-                        <div class="flex flex-col">
-                            <p class="text-green-600 text-xs mb-1">Completed</p>
-                            <p id="dash-inter-completed" class="text-xl font-bold text-green-600">-</p>
-                        </div>
-                    </div>
-                    <div class="bg-white bg-opacity-90 rounded-lg p-3">
-                        <div class="flex flex-col">
-                            <p class="text-purple-600 text-xs mb-1">Created</p>
-                            <p id="dash-inter-created" class="text-xl font-bold text-purple-600">-</p>
-                        </div>
-                    </div>
+            <!-- Inter-branch TN moved to its own dashboard (v1.2.0) -->
+            <div onclick="navigateTo('tn-dashboard')" class="cursor-pointer bg-gradient-to-r from-blue-500 to-purple-600 rounded-lg shadow-lg p-4 mb-6 flex items-center justify-between hover:opacity-90">
+                <div class="text-white">
+                    <h3 class="text-lg font-bold"><i class="fas fa-store mr-2"></i>Toko TN Dashboard</h3>
+                    <p class="text-sm opacity-90">Inter-branch TN transfers, crossdock queue and TN reports are now on a separate dashboard.</p>
                 </div>
-            </div>
-            
-            <!-- Inter-Transfer Active Table -->
-            <div class="bg-white rounded-lg shadow-lg p-6 mb-6">
-                <div class="mb-4 flex items-center justify-between">
-                    <h3 class="text-xl font-bold">
-                        <i class="fas fa-truck text-blue-600 mr-2"></i>
-                        Active Inter-Branch Transfers
-                    </h3>
-                    <button onclick="navigateTo('inter-transfer-list')" class="text-sm text-blue-600 hover:text-blue-800">
-                        <i class="fas fa-external-link-alt mr-1"></i>View All
-                    </button>
-                </div>
-                <p class="text-sm text-gray-600 mb-4">
-                    <i class="fas fa-info-circle mr-1"></i>
-                    Transfers currently in progress (created, loaded, in_transit, crossdock)
-                </p>
-                
-                <div id="dash-inter-transfer-table" class="overflow-x-auto">
-                    <table class="w-full text-sm">
-                        <thead class="bg-gray-100">
-                            <tr>
-                                <th class="px-3 py-2 text-left">TN Code</th>
-                                <th class="px-3 py-2 text-left">From</th>
-                                <th class="px-3 py-2 text-left">To</th>
-                                <th class="px-3 py-2 text-center">Items</th>
-                                <th class="px-3 py-2 text-center">Status</th>
-                                <th class="px-3 py-2 text-left">Created</th>
-                            </tr>
-                        </thead>
-                        <tbody id="dash-inter-transfer-body">
-                            <tr>
-                                <td colspan="6" class="text-center py-4 text-gray-500">Loading...</td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
+                <i class="fas fa-chevron-right text-white text-2xl"></i>
             </div>
             
             <!-- Containers to Pickup Section -->
@@ -1846,8 +1784,8 @@ async function loadDashboardData() {
         document.getElementById('dash-containers-returning').textContent = containersReturning.length
         document.getElementById('dash-returning-date').textContent = `As of ${dateLabel}`
         
-        // Load Inter-Transfer Statistics
-        if (typeof InterTransferService !== 'undefined') {
+        // Load Inter-Transfer Statistics (section moved to Toko TN Dashboard)
+        if (typeof InterTransferService !== 'undefined' && document.getElementById('dash-inter-total')) {
             const interTransfers = InterTransferService.getTransfers()
             const interStats = InterTransferService.getStatistics()
             
@@ -6228,6 +6166,9 @@ function render() {
         case 'inter-transfer-crossdock':
             content = renderCrossdockQueue()
             break
+        case 'tn-dashboard':
+            content = (typeof renderTnDashboard === 'function') ? renderTnDashboard() : '<p class="text-center py-8">TN Dashboard not loaded</p>'
+            break
         case 'reports':
             content = renderReports()
             break
@@ -6249,6 +6190,9 @@ function render() {
                 break
             case 'dashboard':
                 loadDashboardData()
+                break
+            case 'tn-dashboard':
+                if (typeof loadTnDashboard === 'function') loadTnDashboard()
                 break
             case 'warehouse':
                 loadWarehouseData()

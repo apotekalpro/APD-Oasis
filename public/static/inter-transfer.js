@@ -2046,3 +2046,74 @@ function deleteTransferConfirm(transferId, transferNumber) {
 }
 
 console.log('✅ Inter-Transfer functions loaded');
+
+// ============ Server sync (v1.2.0) ============
+// All TN data is now shared through the backend so every device/outlet sees the same records.
+// localStorage stays as an offline cache; every change is pushed to /api/tn/save.
+(function setupTnServerSync() {
+    const KEY = InterTransferService.STORAGE_KEY;
+    const SYNC_KEY = 'inter_branch_transfers_synced';
+    const NativeStorage = Object.getPrototypeOf(window.localStorage).constructor;
+    const origSetItem = NativeStorage.prototype.setItem;
+    let suppress = false;
+
+    function pushChanges(oldList, newList) {
+        if (!state || !state.token) return;
+        const oldMap = {};
+        oldList.forEach(t => { oldMap[t.id] = JSON.stringify(t); });
+        const newIds = new Set(newList.map(t => t.id));
+        const changed = newList.filter(t => oldMap[t.id] !== JSON.stringify(t));
+        const deleted = oldList.filter(t => !newIds.has(t.id)).map(t => t.id);
+        if (changed.length === 0 && deleted.length === 0) return;
+        axios.post('/api/tn/save', { transfers: changed, deleted_ids: deleted })
+            .then(() => origSetItem.call(localStorage, SYNC_KEY, new Date().toISOString()))
+            .catch(err => {
+                console.error('TN sync failed:', err);
+                if (typeof showToast === 'function') showToast('⚠️ TN change saved on this device only (server sync failed)', 'error');
+            });
+    }
+
+    NativeStorage.prototype.setItem = function (k, v) {
+        if (this === localStorage && k === KEY && !suppress) {
+            let oldList = [];
+            try { oldList = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) {}
+            origSetItem.call(this, k, v);
+            try { pushChanges(oldList, JSON.parse(v || '[]')); } catch (e) { console.error(e); }
+            return;
+        }
+        return origSetItem.call(this, k, v);
+    };
+
+    // Pull shared TN list from server and merge local-only records (first-time upload)
+    window.syncTnFromServer = async function () {
+        if (!state || !state.token) return;
+        try {
+            const res = await axios.get('/api/tn/transfers');
+            const server = res.data.transfers || [];
+            const deletedIds = new Set(res.data.deleted_ids || []);
+            const local = JSON.parse(localStorage.getItem(KEY) || '[]');
+            const serverIds = new Set(server.map(t => t.id));
+            const localOnly = local.filter(t => !serverIds.has(t.id) && !deletedIds.has(t.id));
+            if (localOnly.length > 0) {
+                await axios.post('/api/tn/save', { transfers: localOnly, deleted_ids: [] });
+            }
+            suppress = true;
+            origSetItem.call(localStorage, KEY, JSON.stringify([...server, ...localOnly]));
+            suppress = false;
+            origSetItem.call(localStorage, SYNC_KEY, new Date().toISOString());
+            if (state.currentPage && (state.currentPage.startsWith('inter-transfer') || state.currentPage === 'tn-dashboard')) {
+                render();
+            }
+        } catch (err) {
+            suppress = false;
+            console.error('TN pull failed:', err);
+        }
+    };
+
+    // Sync on load, every 60s, and when app regains focus
+    setTimeout(() => window.syncTnFromServer(), 500);
+    setInterval(() => window.syncTnFromServer(), 60000);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') window.syncTnFromServer();
+    });
+})();

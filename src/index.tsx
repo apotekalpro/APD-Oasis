@@ -2848,6 +2848,72 @@ app.get('/api/pod/map', authMiddleware, async (c) => {
   }
 })
 
+// ============ Inter-branch TN shared storage (v1.2.0) ============
+// Append-only event log in audit_logs (action = TN_STATE). Latest row per transfer id wins.
+// Works with the existing schema (no migration) and keeps a full change history.
+app.post('/api/tn/save', authMiddleware, async (c) => {
+  try {
+    const user = c.get('user')
+    const { transfers, deleted_ids } = await c.req.json()
+    const rows: any[] = []
+    for (const t of (Array.isArray(transfers) ? transfers : [])) {
+      if (!t || !t.id) continue
+      rows.push({
+        user_id: user.id, user_name: user.full_name,
+        action: 'TN_STATE', entity_type: 'tn_transfer',
+        details: { id: t.id, transfer: t, deleted: false, saved_at: new Date().toISOString() }
+      })
+    }
+    for (const id of (Array.isArray(deleted_ids) ? deleted_ids : [])) {
+      rows.push({
+        user_id: user.id, user_name: user.full_name,
+        action: 'TN_STATE', entity_type: 'tn_transfer',
+        details: { id, transfer: null, deleted: true, saved_at: new Date().toISOString() }
+      })
+    }
+    if (rows.length === 0) return c.json({ success: true, saved: 0 })
+    const res = await supabaseRequest(c, 'audit_logs', {
+      method: 'POST', body: JSON.stringify(rows), headers: { 'Prefer': 'return=minimal' }
+    })
+    if (!res.ok) {
+      const err = await res.text()
+      return c.json({ error: 'Failed to save TN transfers', details: err }, 500)
+    }
+    return c.json({ success: true, saved: rows.length })
+  } catch (error) {
+    return c.json({ error: 'Failed to save TN transfers' }, 500)
+  }
+})
+
+app.get('/api/tn/transfers', authMiddleware, async (c) => {
+  try {
+    const user = c.get('user')
+    const latest: Record<string, any> = {}
+    const PAGE = 1000
+    for (let offset = 0; offset < 200000; offset += PAGE) {
+      const res = await supabaseRequest(c, 'audit_logs?action=eq.TN_STATE&select=details,created_at&order=created_at.asc', {
+        headers: { 'Range-Unit': 'items', 'Range': `${offset}-${offset + PAGE - 1}` }
+      })
+      const page = await res.json()
+      if (!Array.isArray(page)) return c.json({ error: 'Failed to load TN transfers', details: page }, 500)
+      for (const row of page) {
+        const d = row.details || {}
+        if (d.id) latest[d.id] = d
+      }
+      if (page.length < PAGE) break
+    }
+    let transfers = Object.values(latest).filter((d: any) => !d.deleted && d.transfer).map((d: any) => d.transfer)
+    const deleted_ids = Object.values(latest).filter((d: any) => d.deleted).map((d: any) => d.id)
+    // Outlet users only receive their own outlet's TN (sender or receiver)
+    if (user.role === 'outlet' && user.outlet_code) {
+      transfers = transfers.filter((t: any) => t.sender_outlet === user.outlet_code || t.receiver_outlet === user.outlet_code)
+    }
+    return c.json({ transfers, deleted_ids })
+  } catch (error) {
+    return c.json({ error: 'Failed to load TN transfers' }, 500)
+  }
+})
+
 // ============ Reports Routes ============
 
 // Get delivery reports
