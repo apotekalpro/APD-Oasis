@@ -48,10 +48,19 @@ jobs:
       - name: Sync Capacitor
         run: npx cap sync android
       
+      # Capacitor serves the app from assets/public/ (https://localhost/).
+      # Previous step wiped that folder -> "localhost ERR_CONNECTION_REFUSED" on phones.
       - name: Ensure Android assets are up-to-date (backup sync)
         run: |
           rm -rf android/app/src/main/assets/public
-          cp -r dist/* android/app/src/main/assets/
+          mkdir -p android/app/src/main/assets/public
+          cp -r dist/* android/app/src/main/assets/public/
+
+      - name: Verify web assets are bundled
+        run: |
+          test -f android/app/src/main/assets/public/index.html || { echo "::error::assets/public/index.html missing"; exit 1; }
+          test -f android/app/src/main/assets/public/static/app.js || { echo "::error::assets/public/static/app.js missing"; exit 1; }
+          echo "Web assets OK"
       
       - name: Grant execute permission for gradlew
         run: chmod +x android/gradlew
@@ -61,6 +70,11 @@ jobs:
           cd android
           ./gradlew assembleDebug --stacktrace
       
+      - name: Verify APK contains app screens
+        run: |
+          unzip -l android/app/build/outputs/apk/debug/app-debug.apk | grep -q "assets/public/index.html" || { echo "::error::APK has no assets/public/index.html"; exit 1; }
+          echo "APK assets OK"
+
       - name: Get version from package.json
         id: version
         run: echo "version=$(grep -oP 'versionName \"\K[^\"]+' android/app/build.gradle)" >> $GITHUB_OUTPUT
