@@ -19,11 +19,11 @@ jobs:
           node-version: '20'
           cache: 'npm'
       
-      - name: Setup Java 17
+      - name: Setup Java 21 (required by Capacitor 7)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
       
       # Runner image ships with Android SDK; setup-android@v3 fails on removed 'tools' pkg
       - name: Configure Android SDK
